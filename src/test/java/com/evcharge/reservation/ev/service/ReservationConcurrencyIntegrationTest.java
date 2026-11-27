@@ -46,8 +46,6 @@ import com.evcharge.reservation.ev.repository.UserRepository;
 
 /**
  * 실제 PostgreSQL(+Redis) 위에서 돌리는 동시성 통합 테스트.
- * 로컬은 docker compose의 postgres/redis, CI는 서비스 컨테이너를 쓴다.
- * 테스트가 만든 행(유저·충전소·충전기·예약)은 매번 지운다.
  */
 @SpringBootTest
 class ReservationConcurrencyIntegrationTest {
@@ -98,7 +96,7 @@ class ReservationConcurrencyIntegrationTest {
 		stationIds.clear();
 	}
 
-	// ---- 같은 충전기에 동시에 예약 요청: 정확히 1건만 성공해야 한다 ----
+	// ---- 같은 충전기에 동시 예약 요청: 정확히 1건만 성공해야 함.----
 
 	@ParameterizedTest(name = "{0} 락 전략: 동시 {1}건 중 1건만 성공")
 	@ValueSource(strings = {"PESSIMISTIC", "REDISSON"})
@@ -140,7 +138,7 @@ class ReservationConcurrencyIntegrationTest {
 		assertThat(unexpected).as("409 외의 예외").isEmpty();
 		assertThat(success.get()).as("성공 건수").isEqualTo(1);
 		assertThat(conflict.get()).as("409 건수").isEqualTo(CONCURRENT_USERS - 1);
-		// HTTP 결과가 아니라 DB 불변조건으로도 확인한다: 충전기당 PENDING은 최대 1건.
+		// 충전기당 pending은 최대 1건이어야 함.
 		assertThat(countPending(charger.getId())).as("DB의 PENDING 건수").isEqualTo(1);
 	}
 
@@ -171,11 +169,11 @@ class ReservationConcurrencyIntegrationTest {
 		reservationRepository.saveAndFlush(newReservation(first, charger, ReservationStatus.EXPIRED));
 		reservationRepository.saveAndFlush(newReservation(second, charger, ReservationStatus.PENDING));
 
-		// 전체 unique였다면 과거 EXPIRED 행 때문에 재예약이 막혔을 것이다.
+		//전체가 유니크였다면 막혔을것이고
 		assertThat(countPending(charger.getId())).isEqualTo(1);
 	}
 
-	// ---- 취소 vs 만료: 이긴 쪽이 status 조건부 UPDATE로 결정된다 ----
+	// 취소 vs 만료
 
 	@Test
 	void cancel_whenPending_marksCancelledAndReleasesCharger() {
@@ -197,7 +195,7 @@ class ReservationConcurrencyIntegrationTest {
 		Reservation reservation = reservationRepository.saveAndFlush(
 				newReservation(user, charger, ReservationStatus.PENDING));
 
-		// 만료 경로가 먼저 이긴 상황 (PENDING → EXPIRED 조건부 UPDATE 1건)
+		//(PENDING → EXPIRED 조건부 UPDATE 1건) : 만로 경로 먼저
 		int expired = new TransactionTemplate(txManager).execute(status ->
 				reservationRepository.expireIfPending(
 						reservation.getId(), ReservationStatus.EXPIRED, ReservationStatus.PENDING));
@@ -224,7 +222,6 @@ class ReservationConcurrencyIntegrationTest {
 		assertThat(statusOf(reservation.getId())).isEqualTo("CANCELLED");
 	}
 
-	// ---- helpers ----
 
 	private void runConcurrently(List<Callable<Void>> tasks) throws Exception {
 		ExecutorService pool = Executors.newFixedThreadPool(tasks.size());
